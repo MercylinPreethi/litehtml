@@ -1,5 +1,6 @@
 #include "html.h"
 #include "document.h"
+#include <cstring>
 #include "document_container.h"
 #include "el_anchor.h"
 #include "el_base.h"
@@ -708,6 +709,31 @@ namespace litehtml
         return ret;
     }
 
+    // True when the two descriptions produce the same font_description::hash(). operator== already
+    // compares every field of the key except the decoration thickness when there is no decoration
+    // line, so compare that too, and only in the simple forms whose text is fully determined.
+    static bool same_font_key(const font_description& a, const font_description& b)
+    {
+        if(!(a == b))
+        {
+            return false;
+        }
+        const css_length& ta = a.decoration_thickness;
+        const css_length& tb = b.decoration_thickness;
+        if(ta.is_expression() || tb.is_expression() || ta.is_intrinsic_sizing() || tb.is_intrinsic_sizing() ||
+           ta.is_predefined() != tb.is_predefined())
+        {
+            return false;
+        }
+        if(ta.is_predefined())
+        {
+            return ta.predef() == tb.predef();
+        }
+        const float va = ta.val();
+        const float vb = tb.val();
+        return ta.units() == tb.units() && std::memcmp(&va, &vb, sizeof(float)) == 0;
+    }
+
     uint_ptr document::get_font(const font_description& descr, font_metrics* fm)
     {
         if(descr.size == 0_px)
@@ -715,19 +741,46 @@ namespace litehtml
             return 0;
         }
 
+        // Most consecutive calls ask for one of a few fonts; avoid building the string key for them.
+        for(const recent_font& rf : m_recent_fonts)
+        {
+            if(rf.valid && same_font_key(rf.descr, descr))
+            {
+                if(fm)
+                {
+                    *fm = rf.metrics;
+                }
+                return rf.font;
+            }
+        }
+
         auto key = descr.hash();
 
-        auto el = m_fonts.find(key);
+        uint_ptr     font = 0;
+        font_metrics metrics;
+        auto         el = m_fonts.find(key);
 
         if(el != m_fonts.end())
         {
-            if(fm)
-            {
-                *fm = el->second.metrics;
-            }
-            return el->second.font;
+            font    = el->second.font;
+            metrics = el->second.metrics;
+        } else
+        {
+            font = add_font(descr, &metrics);
         }
-        return add_font(descr, fm);
+
+        recent_font& slot   = m_recent_fonts[m_recent_fonts_next];
+        slot.descr          = descr;
+        slot.font           = font;
+        slot.metrics        = metrics;
+        slot.valid          = true;
+        m_recent_fonts_next = (m_recent_fonts_next + 1) % recent_fonts_count;
+
+        if(fm)
+        {
+            *fm = metrics;
+        }
+        return font;
     }
 
     pixel_t document::render(pixel_t max_width, render_type rt)

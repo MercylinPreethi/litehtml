@@ -64,6 +64,18 @@ namespace litehtml
         std::shared_ptr<render_item>  m_root_render;
         document_container*           m_container;
         fonts_map                     m_fonts;
+
+        // Recently returned fonts, checked before building the string key of m_fonts.
+        struct recent_font
+        {
+            font_description descr;
+            uint_ptr         font = 0;
+            font_metrics     metrics;
+            bool             valid = false;
+        };
+        static constexpr int          recent_fonts_count = 4;
+        recent_font                   m_recent_fonts[recent_fonts_count];
+        int                           m_recent_fonts_next = 0;
         css_text::vector              m_css;
         litehtml::css                 m_styles;
         litehtml::web_color           m_def_color;
